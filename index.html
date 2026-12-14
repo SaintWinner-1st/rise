@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rise</title>
+<meta name="description" content="Free daily goals and rewards. No account, no subscription.">
+<meta name="theme-color" content="#0b0d14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Rise">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="app">
+  <section class="view on" id="view-home" data-view="home"></section>
+  <section class="view" id="view-progress" data-view="progress"></section>
+  <section class="view" id="view-badges" data-view="badges"></section>
+  <section class="view" id="view-settings" data-view="settings"></section>
+</main>
+
+<nav class="nav" aria-label="Main">
+  <div class="nav-in">
+    <button data-nav="home" class="on"><span class="ni">🏠</span>Home</button>
+    <button data-nav="progress"><span class="ni">📊</span>Progress</button>
+    <button data-nav="sos" class="sos-tab"><span class="ni">🆘</span>SOS</button>
+    <button data-nav="badges"><span class="ni">🏅</span>Badges</button>
+    <button data-nav="settings"><span class="ni">⚙️</span>Settings</button>
+  </div>
+</nav>
+
+<div class="overlay" id="sosOverlay" role="dialog" aria-modal="true" aria-label="I'm struggling"></div>
+<div class="overlay center" id="modal" role="dialog" aria-modal="true"></div>
+<canvas id="fx"></canvas>
+
+<script src="messages.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
