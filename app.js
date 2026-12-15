@@ -342,7 +342,11 @@
     let i = Math.floor(Math.random() * RESET_MSGS.length);
     if (i === S.clean.lastResetMsg) i = (i + 1) % RESET_MSGS.length;
     S.clean.lastResetMsg = i;
+    if (!Array.isArray(S.clean.log)) S.clean.log = [];
+    S.clean.log.push({ day: today(), days: cur });
+    if (S.clean.log.length > 50) S.clean.log = S.clean.log.slice(-50);
     S.clean.start = today();
+    S.clean.startAt = Date.now();
     save(); haptic(10);
     showModal('<div style="font-size:46px">🌱</div><h2>Fresh start</h2><p class="muted" style="font-size:15px;color:#d6d9e8">' + esc(RESET_MSGS[i]) + '</p>' +
       (S.clean.best ? '<p class="muted">Your best streak so far: <b>' + S.clean.best + ' day' + (S.clean.best === 1 ? "" : "s") + '</b>. You can get there again.</p>' : "") +
@@ -350,136 +354,225 @@
     renderAll();
   }
 
-  // ---------- TREE ----------
-  // Deterministic layout from level + per-area totals.
+  // ---------- TREE (flat illustration) ----------
+  // Deterministic layout from level + per-area totals. Layered flat shapes only.
   function mulberry(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const f1 = n => (+n).toFixed(1);
+  // rounded, slightly lobed canopy outline
+  function blobPath(cx, cy, rx, ry, seed, lobes) {
+    const rnd = mulberry(seed), n = lobes * 2, pts = [];
+    const phase = rnd() * Math.PI * 2;
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + i / n * Math.PI * 2;
+      const k = 1 + 0.07 * Math.cos(lobes * (a + phase)) + (rnd() - .5) * 0.03;
+      pts.push([cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k]);
+    }
+    const mids = pts.map((p, i) => { const q = pts[(i + 1) % n]; return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; });
+    let d = 'M' + f1(mids[n - 1][0]) + ' ' + f1(mids[n - 1][1]);
+    for (let i = 0; i < n; i++) d += 'Q' + f1(pts[i][0]) + ' ' + f1(pts[i][1]) + ' ' + f1(mids[i][0]) + ' ' + f1(mids[i][1]);
+    return d + 'Z';
+  }
+  function inBlob(x, y, c, m) { const dx = (x - c.x) / (c.rx * m), dy = (y - c.y) / (c.ry * m); return dx * dx + dy * dy <= 1; }
+  // flat leaf pointing up from its base
+  function flatLeaf(x, y, rot, s, fill, i, cls) {
+    return '<g transform="translate(' + f1(x) + ' ' + f1(y) + ') rotate(' + f1(rot) + ')"><g class="' + (cls || "leaf") + '" style="animation-delay:' + ((i % 10) * .05) + 's"><path d="M0 0C' + f1(-s * .62) + ' ' + f1(-s * .38) + ' ' + f1(-s * .5) + ' ' + f1(-s * 1.05) + ' 0 ' + f1(-s * 1.35) + 'C' + f1(s * .5) + ' ' + f1(-s * 1.05) + ' ' + f1(s * .62) + ' ' + f1(-s * .38) + ' 0 0Z" fill="' + fill + '"/></g></g>';
+  }
+  function flatFlower(x, y, i, dull) {
+    let p = '<g transform="translate(' + f1(x) + ' ' + f1(y) + ')"><g class="flower" style="animation-delay:' + (i * .06) + 's">';
+    for (let k = 0; k < 5; k++) { const a = (k * 72 - 90) * Math.PI / 180; p += '<circle cx="' + f1(Math.cos(a) * 3.1) + '" cy="' + f1(Math.sin(a) * 3.1) + '" r="2.7" fill="var(--fl-petal)"/>'; }
+    p += '<circle r="1.9" fill="var(--fl-center)"/></g></g>';
+    return p;
+  }
+  function flatFruit(x, y, i) {
+    return '<g transform="translate(' + f1(x) + ' ' + f1(y) + ')"><g class="fruit" style="animation-delay:' + (i * .08) + 's"><path d="M0 -5.2q1.5 -2.6 3.6 -3" stroke="var(--trunk-dk)" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle r="6.6" fill="var(--fr-a)"/><path d="M-4.2 -2.6a4.6 4.6 0 0 1 2.6 -2.6" stroke="#fff" stroke-width="1.3" stroke-linecap="round" fill="none" opacity=".55"/></g></g>';
+  }
+  // tapered trunk / branch with rounded ends, flat fill
+  function taper(x0, y0, x1, y1, w0, w1, bend) {
+    const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1;
+    const nx = -dy / L, ny = dx / L;
+    const mx = (x0 + x1) / 2 + nx * bend, my = (y0 + y1) / 2 + ny * bend;
+    return 'M' + f1(x0 + nx * w0 / 2) + ' ' + f1(y0 + ny * w0 / 2) +
+      'Q' + f1(mx + nx * (w0 + w1) / 4) + ' ' + f1(my + ny * (w0 + w1) / 4) + ' ' + f1(x1 + nx * w1 / 2) + ' ' + f1(y1 + ny * w1 / 2) +
+      'Q' + f1(x1 + dx / L * w1 * .5) + ' ' + f1(y1 + dy / L * w1 * .5) + ' ' + f1(x1 - nx * w1 / 2) + ' ' + f1(y1 - ny * w1 / 2) +
+      'Q' + f1(mx - nx * (w0 + w1) / 4) + ' ' + f1(my - ny * (w0 + w1) / 4) + ' ' + f1(x0 - nx * w0 / 2) + ' ' + f1(y0 - ny * w0 / 2) +
+      'Q' + f1(x0 - dx / L * w0 * .35) + ' ' + f1(y0 - dy / L * w0 * .35) + ' ' + f1(x0 + nx * w0 / 2) + ' ' + f1(y0 + ny * w0 / 2) + 'Z';
+  }
+
   function treeSVG(animate) {
     const li = levelInfo(); const st = stageFor(li.lvl);
     const totals = areaTotals();
     const dull = daysSinceActive() >= 2;
-    const rnd = mulberry(1337);
-    const W = 320, H = 300, cx = 160, ground = 262;
+    const rnd = mulberry(4242);
+    const W = 320, H = 290, cx = 160, ground = 246;
     const stage = st.idx; // 0..6
-    let svg = '';
-    // sky glow
-    svg += '<defs>' +
-      '<radialGradient id="glow" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#8b7cff" stop-opacity=".28"/><stop offset="1" stop-color="#8b7cff" stop-opacity="0"/></radialGradient>' +
-      '<linearGradient id="trunk" x1="0" x2="1"><stop offset="0" stop-color="#6b4423"/><stop offset=".5" stop-color="#9a6a3a"/><stop offset="1" stop-color="#5a371b"/></linearGradient>' +
-      '<linearGradient id="hill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f3b2c"/><stop offset="1" stop-color="#13241b"/></linearGradient>' +
-      '</defs>';
-    svg += '<rect width="' + W + '" height="' + H + '" fill="url(#glow)"/>';
-    // stars
-    for (let i = 0; i < 14; i++) { const x = rnd() * W, y = rnd() * 120; svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (rnd() * 1.1 + .4).toFixed(1) + '" fill="#fff" opacity="' + (rnd() * .5 + .15).toFixed(2) + '"/>'; }
-    svg += '<ellipse cx="160" cy="276" rx="150" ry="26" fill="url(#hill)"/>';
-    svg += '<ellipse cx="160" cy="264" rx="70" ry="9" fill="#2a1d12" opacity=".8"/>';
+    let s = '';
 
-    const leafColor = (base) => dull ? mix(base, "#6b7280", .55) : base;
-    const items = []; // leaves etc for animation indexing
+    // ---- scenery: faint floating particles (flat) ----
+    const prnd = mulberry(99);
+    for (let i = 0; i < 16; i++) {
+      const x = 14 + prnd() * 292, y = 16 + prnd() * 190, rr = prnd() * 1.3 + .7;
+      s += '<circle class="particle" style="animation-delay:' + f1(-prnd() * 6) + 's;animation-duration:' + f1(5 + prnd() * 4) + 's" cx="' + f1(x) + '" cy="' + f1(y) + '" r="' + f1(rr) + '" fill="var(--pt)" opacity="' + f1(prnd() * .35 + .15) + '"/>';
+    }
+
+    let tree = '';
+    const gnd = () => {
+      let g = '<defs><radialGradient id="gglow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="var(--glow)" stop-opacity=".55"/><stop offset=".55" stop-color="var(--glow)" stop-opacity=".18"/><stop offset="1" stop-color="var(--glow)" stop-opacity="0"/></radialGradient></defs>';
+      g += '<ellipse cx="160" cy="' + (ground + 4) + '" rx="128" ry="30" fill="url(#gglow)"/>';
+      g += '<ellipse cx="160" cy="' + (ground + 2) + '" rx="78" ry="11" fill="var(--glow)" opacity=".16"/>';
+      g += '<ellipse cx="160" cy="' + (ground + 1) + '" rx="52" ry="6.5" fill="var(--glow-core)" opacity=".28"/>';
+      return g;
+    };
+    const tufts = () => {
+      let g = '';
+      const T = [[104, 1], [214, -1], [84, -1], [236, 1], [126, -1], [196, 1]];
+      T.forEach(([x, dir], i) => {
+        if (stage < 2 && i > 3) return;
+        const y = ground + 3 + (i % 2) * 2;
+        g += '<g class="tuft" fill="' + (i % 2 ? 'var(--grass-b)' : 'var(--grass-a)') + '">' +
+          '<path d="M' + x + ' ' + y + 'q' + (-3 * dir) + ' -8 ' + (-7 * dir) + ' -13q' + (6 * dir) + ' 3 ' + (8 * dir) + ' 13Z"/>' +
+          '<path d="M' + (x + 1) + ' ' + y + 'q0 -10 1 -16q3 6 2 16Z"/>' +
+          '<path d="M' + (x + 2) + ' ' + y + 'q' + (3 * dir) + ' -7 ' + (8 * dir) + ' -10q' + (-5 * dir) + ' 4 ' + (-6 * dir) + ' 10Z"/></g>';
+      });
+      return g;
+    };
 
     if (stage === 0) {
-      // seed
-      svg += '<g class="seed"><ellipse cx="160" cy="256" rx="11" ry="8" fill="#a0703c"/><path d="M160 250 q4 -8 10 -9" stroke="#86efac" stroke-width="2.5" fill="none" stroke-linecap="round"/><ellipse cx="171" cy="240" rx="5" ry="3" fill="#86efac" transform="rotate(-25 171 240)"/></g>';
+      // seed resting on the glowing ground, with a tiny first shoot
+      tree += '<ellipse cx="160" cy="' + (ground + 1) + '" rx="17" ry="3.5" fill="#000" opacity=".18"/>';
+      tree += '<g class="seed"><path d="M160 ' + (ground - 1) + 'c-8 0-11-6-9-12c1.5-5 6-8 9-8s7.5 3 9 8c2 6-1 12-9 12Z" fill="var(--seed)"/>' +
+        '<path d="M156 ' + (ground - 15) + 'q2 -3 4 -3.5" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".4" fill="none"/>' +
+        '<path d="M160 ' + (ground - 20) + 'q0 -6 3 -9" stroke="var(--leaf-b)" stroke-width="2.2" fill="none" stroke-linecap="round"/>' +
+        flatLeaf(163, ground - 28, 50, 6, 'var(--leaf-a)', 0, 'leaf') +
+        flatLeaf(160, ground - 22, -60, 5, 'var(--leaf-b)', 2, 'leaf') + '</g>';
+      // sparkles
+      tree += '<g fill="var(--fl-center)"><path d="M132 214l1.6 3.6 3.6 1.6-3.6 1.6-1.6 3.6-1.6-3.6-3.6-1.6 3.6-1.6z"/><path d="M190 204l1.2 2.8 2.8 1.2-2.8 1.2-1.2 2.8-1.2-2.8-2.8-1.2 2.8-1.2z"/></g>';
+    } else if (stage === 1) {
+      // sprout
+      tree += '<ellipse cx="160" cy="' + (ground + 1) + '" rx="14" ry="3" fill="#000" opacity=".16"/>';
+      tree += '<g class="trunk"><path d="' + taper(160, ground, 161, ground - 62, 4, 2.4, 1.4) + '" fill="var(--leaf-b)"/></g>';
+      tree += flatLeaf(159, ground - 56, -62, 22, 'var(--leaf-a)', 0);
+      tree += flatLeaf(161, ground - 57, 58, 19, 'var(--leaf-b)', 2);
+      tree += '<circle cx="160" cy="' + (ground - 61) + '" r="2.6" fill="var(--leaf-b)"/>';
     } else {
-      // trunk grows with stage
-      const heights = [0, 34, 62, 95, 125, 135, 140];
-      const widths = [0, 5, 8, 13, 19, 22, 24];
+      // ---- trunk + branches ----
+      const heights = [0, 0, 58, 86, 112, 122, 126];
+      const widths  = [0, 0, 6.5, 9, 12, 14, 15];
       const th = heights[stage], tw = widths[stage];
       const top = ground - th;
-      svg += '<path class="trunk" d="M' + (cx - tw / 2 - 4) + ' ' + ground + ' Q' + (cx - tw / 2) + ' ' + (ground - th * .5) + ' ' + (cx - tw / 3) + ' ' + top +
-        ' L' + (cx + tw / 3) + ' ' + top + ' Q' + (cx + tw / 2) + ' ' + (ground - th * .5) + ' ' + (cx + tw / 2 + 4) + ' ' + ground + ' Z" fill="url(#trunk)"/>';
-      if (stage === 1) {
-        // sprout: two leaves
-        svg += leaf(cx - 2, top + 2, -140, 16, leafColor("#86efac"), 0);
-        svg += leaf(cx + 2, top + 2, -40, 16, leafColor("#6ee7b7"), 1);
-      } else {
-        // branches: one per area, mapped to sides
+      const canopy = [];
+      // canopy geometry per stage
+      const G = {
+        2: { rx: 30, ry: 27, cy: top - 16, lobes: 6 },
+        3: { rx: 46, ry: 39, cy: top - 24, lobes: 7 },
+        4: { rx: 64, ry: 52, cy: top - 34, lobes: 8 },
+        5: { rx: 70, ry: 56, cy: top - 37, lobes: 8 },
+        6: { rx: 72, ry: 58, cy: top - 38, lobes: 8 }
+      }[stage];
+      const main = { x: cx, y: G.cy, rx: G.rx, ry: G.ry, seed: 11 + stage, lobes: G.lobes };
+      canopy.push(main);
+      if (stage >= 3) {
+        canopy.push({ x: cx - G.rx * .62, y: G.cy + G.ry * .42, rx: G.rx * .46, ry: G.ry * .46, seed: 31, lobes: 6 });
+        canopy.push({ x: cx + G.rx * .64, y: G.cy + G.ry * .40, rx: G.rx * .44, ry: G.ry * .44, seed: 47, lobes: 6 });
+      }
+      if (stage >= 4) canopy.push({ x: cx + G.rx * .08, y: G.cy - G.ry * .62, rx: G.rx * .5, ry: G.ry * .46, seed: 59, lobes: 6 });
+
+      // branches (under canopy)
+      let branches = '';
+      const tips = [];
+      if (stage >= 3) {
         const branchDefs = [
-          { area: "purity", side: -1, y: 0.55, len: 1.0 },
-          { area: "mood", side: 1, y: 0.62, len: 1.0 },
+          { area: "purity", side: -1, y: 0.66, len: 1.0 },
+          { area: "mood", side: 1, y: 0.72, len: 1.0 },
           { area: "social", side: -1, y: 0.86, len: 0.8 },
-          { area: "prayer", side: 1, y: 0.92, len: 0.8 }
+          { area: "prayer", side: 1, y: 0.9, len: 0.8 }
         ];
-        const nBranches = stage === 2 ? 2 : 4;
-        const reach = [0, 0, 30, 44, 62, 70, 74][stage];
-        const tips = [];
-        branchDefs.slice(0, nBranches).forEach((b, bi) => {
+        const reach = [0, 0, 0, 40, 56, 62, 64][stage];
+        branchDefs.forEach(b => {
           const effort = totals[b.area];
-          const grow = Math.min(1, 0.55 + effort * 0.03); // branch length grows with effort in that area
+          const grow = Math.min(1, 0.6 + effort * 0.025);
           const by = ground - th * b.y;
           const len = reach * b.len * grow;
-          const ex = cx + b.side * len, ey = by - len * 0.55;
-          const bw = Math.max(3, tw * 0.35);
-          svg += '<path class="branch" d="M' + cx + ' ' + by + ' Q' + (cx + b.side * len * .5) + ' ' + (by - len * .1) + ' ' + ex + ' ' + ey + '" stroke="#7a5230" stroke-width="' + bw + '" fill="none" stroke-linecap="round"/>';
-          tips.push({ x: ex, y: ey, area: b.area, r: 16 + Math.min(14, effort * 0.8) + stage * 2 });
+          const ex = cx + b.side * len, ey = by - len * 0.7;
+          branches += '<path class="branch" d="' + taper(cx, by + 4, ex, ey, Math.max(4, tw * .42), Math.max(2.5, tw * .2), b.side * 3) + '" fill="var(--trunk)"/>';
+          tips.push({ x: ex, y: ey, area: b.area });
         });
-        // canopy clusters
-        const canopyBase = leafColor("#22c55e");
-        const topR = [0, 0, 24, 36, 50, 58, 60][stage];
-        const clusters = [{ x: cx, y: top - topR * .35, r: topR, area: null }].concat(tips);
-        if (stage >= 4) { clusters.push({ x: cx - topR * .7, y: top - topR * .1, r: topR * .7, area: null }); clusters.push({ x: cx + topR * .7, y: top - topR * .1, r: topR * .7, area: null }); }
-        if (stage >= 5) { clusters.push({ x: cx, y: top - topR * 1.05, r: topR * .6, area: null }); }
-        clusters.forEach((c, ci) => {
-          const col = c.area ? mix(canopyBase, AREAS[c.area].color, dull ? .2 : .38) : canopyBase;
-          svg += '<circle class="cluster" cx="' + c.x.toFixed(1) + '" cy="' + c.y.toFixed(1) + '" rx="' + c.r + '" r="' + c.r.toFixed(1) + '" fill="' + shade(col, ci % 2 ? -12 : 0) + '" opacity=".95"/>';
-        });
-        // individual leaves that pop in: count grows with total completions
-        const total = AREA_KEYS.reduce((n, a) => n + totals[a], 0);
-        const leafCount = Math.min(70, Math.round(total * 1.2) + stage * 3);
-        let li2 = 0;
-        // distribute leaves across areas proportionally (min spread)
-        const order = [];
-        for (let i = 0; i < leafCount; i++) order.push(AREA_KEYS[i % 4]);
-        order.forEach((area, i) => {
-          const cands = clusters.filter(c => c.area === area || c.area === null);
-          const c = cands[Math.floor(rnd() * cands.length)];
-          const ang = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * c.r * 0.95;
-          const x = c.x + Math.cos(ang) * rr, y = c.y + Math.sin(ang) * rr;
-          const col = leafColor(mix(AREAS[area].color, "#4ade80", .35));
-          svg += leaf(x, y, rnd() * 360, 7 + rnd() * 4, col, li2++, shade(col, -18));
-        });
-        // flowers: blossoming stage or streak milestones
-        const milestoneCount = milestoneFlowers();
-        const flowers = (stage >= 5 ? 8 : 0) + milestoneCount;
-        for (let i = 0; i < Math.min(flowers, 26); i++) {
-          const c = clusters[Math.floor(rnd() * clusters.length)];
-          const ang = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * c.r * 0.9;
-          svg += flower(c.x + Math.cos(ang) * rr, c.y + Math.sin(ang) * rr, dull ? .55 : 1, i);
-        }
-        // fruit at fruit-bearing stage
-        if (stage >= 6) {
-          const fruits = 5 + Math.min(7, Math.floor(bestClean() / 7));
-          for (let i = 0; i < fruits; i++) {
-            const c = clusters[Math.floor(rnd() * clusters.length)];
-            const ang = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * c.r * 0.8;
-            const x = c.x + Math.cos(ang) * rr, y = c.y + Math.sin(ang) * rr;
-            svg += '<g class="fruit" style="animation-delay:' + (i * .08) + 's"><circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="5.5" fill="' + (dull ? "#9f6b6b" : "#ef4444") + '"/><circle cx="' + (x - 1.6).toFixed(1) + '" cy="' + (y - 1.8).toFixed(1) + '" r="1.6" fill="#fff" opacity=".45"/><path d="M' + x.toFixed(1) + ' ' + (y - 5).toFixed(1) + ' q2 -3 4 -3" stroke="#5a371b" stroke-width="1.4" fill="none"/></g>';
-          }
+      }
+      // trunk with flat root flare
+      const flare = tw * .55 + 3;
+      let trunk = '<path class="trunk" d="M' + f1(cx - tw / 2 - flare) + ' ' + ground + 'Q' + f1(cx - tw / 2 - 1) + ' ' + (ground - 2) + ' ' + f1(cx - tw / 2) + ' ' + f1(ground - th * .18) +
+        'Q' + f1(cx - tw * .42) + ' ' + f1(ground - th * .6) + ' ' + f1(cx - tw * .34 - 1) + ' ' + f1(top + 6) +
+        'L' + f1(cx + tw * .34 + 1) + ' ' + f1(top + 6) +
+        'Q' + f1(cx + tw * .42) + ' ' + f1(ground - th * .6) + ' ' + f1(cx + tw / 2) + ' ' + f1(ground - th * .18) +
+        'Q' + f1(cx + tw / 2 + 1) + ' ' + (ground - 2) + ' ' + f1(cx + tw / 2 + flare) + ' ' + ground + 'Z" fill="var(--trunk)"/>';
+      // flat darker stripe on the trunk (graphic, not shading)
+      if (false) trunk += '<path d="M' + f1(cx + tw * .12) + ' ' + f1(top + 10) + 'Q' + f1(cx + tw * .2) + ' ' + f1(ground - th * .5) + ' ' + f1(cx + tw * .22) + ' ' + f1(ground - 4) + '" stroke="var(--trunk-dk)" stroke-width="' + f1(Math.max(1.6, tw * .16)) + '" stroke-linecap="round" fill="none" opacity=".55"/>';
+
+      tree += '<g class="sway">' + branches + trunk;
+
+      // canopy: back layer (offset down) then front layer
+      const backOff = stage >= 3 ? 7 : 5;
+      canopy.forEach((c, i) => {
+        tree += '<path class="cluster" style="animation-delay:' + (i * .08) + 's" d="' + blobPath(c.x, c.y + backOff, c.rx, c.ry, c.seed, c.lobes) + '" fill="var(--leaf-b)"/>';
+      });
+      canopy.forEach((c, i) => {
+        tree += '<path class="cluster" style="animation-delay:' + (i * .08 + .05) + 's" d="' + blobPath(c.x, c.y, c.rx, c.ry, c.seed, c.lobes) + '" fill="var(--leaf-a)"/>';
+      });
+      // flat graphic leaf-texture marks inside canopy (few, calm)
+      const marks = stage === 2 ? 3 : stage === 3 ? 5 : 8;
+      for (let i = 0; i < marks; i++) {
+        const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * .62;
+        const x = main.x + Math.cos(a) * main.rx * rr, y = main.y + Math.sin(a) * main.ry * rr - main.ry * .08;
+        tree += flatLeaf(x, y + 4, (rnd() - .5) * 90, 5.5 + rnd() * 2, 'var(--leaf-b)', i, 'mark');
+      }
+
+      // area-colored accent leaves: count grows with completions
+      const total = AREA_KEYS.reduce((n, a) => n + totals[a], 0);
+      const leafCount = Math.min(stage >= 4 ? 22 : 12, Math.round(total * 0.35) + stage * 2);
+      for (let i = 0, tries = 0; i < leafCount && tries < 400; tries++) {
+        const c = canopy[Math.floor(rnd() * canopy.length)];
+        const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * .9;
+        const x = c.x + Math.cos(a) * c.rx * rr, y = c.y + Math.sin(a) * c.ry * rr;
+        if (!canopy.some(k => inBlob(x, y, k, .9))) continue;
+        const area = AREA_KEYS[i % 4];
+        tree += flatLeaf(x, y + 4, (rnd() - .5) * 120, 5 + rnd() * 2, AREAS[area].color, i, 'leaf accent');
+        i++;
+      }
+
+      // flowers: blossoming stage or streak milestones
+      const flowers = (stage >= 5 ? 9 : 0) + milestoneFlowers();
+      for (let i = 0, tries = 0; i < Math.min(flowers, 24) && tries < 400; tries++) {
+        const c = canopy[Math.floor(rnd() * canopy.length)];
+        const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * .88;
+        const x = c.x + Math.cos(a) * c.rx * rr, y = c.y + Math.sin(a) * c.ry * rr;
+        if (!canopy.some(k => inBlob(x, y, k, .86))) continue;
+        tree += flatFlower(x, y, i, dull);
+        i++;
+      }
+      // fruit
+      if (stage >= 6) {
+        const fruits = 6 + Math.min(6, Math.floor(bestClean() / 7));
+        for (let i = 0, tries = 0; i < fruits && tries < 400; tries++) {
+          const c = canopy[Math.floor(rnd() * canopy.length)];
+          const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * .85;
+          const x = c.x + Math.cos(a) * c.rx * rr, y = c.y + Math.sin(a) * c.ry * rr + 2;
+          if (!canopy.some(k => inBlob(x, y, k, .82))) continue;
+          tree += flatFruit(x, y, i);
+          i++;
         }
       }
+      tree += '</g>';
     }
-    // grass
-    for (let i = 0; i < 18; i++) { const x = 30 + rnd() * 260, y = 268 + rnd() * 10; svg += '<path d="M' + x.toFixed(1) + ' ' + y.toFixed(1) + ' q2 -6 4 -8" stroke="' + (dull ? "#3f5b49" : "#3f8f5a") + '" stroke-width="1.6" fill="none" stroke-linecap="round"/>'; }
-    return '<svg viewBox="0 0 ' + W + ' ' + H + '" class="tree-svg' + (dull ? " dull" : "") + (animate ? " anim" : "") + '" role="img" aria-label="Your growing tree: ' + st.name + '">' + svg + '</svg>';
+    s += gnd();
+    s += tufts();
+    s += tree;
+    return '<svg viewBox="0 24 ' + W + ' ' + (H - 24) + '" class="tree-svg' + (dull ? " dull" : "") + (animate ? " anim" : "") + '" role="img" aria-label="Your growing tree: ' + st.name + '">' + s + '</svg>';
   }
+
   function milestoneFlowers() {
     let n = 0;
     ["daily", ...AREA_KEYS].forEach(a => MILESTONES.forEach(m => { if (S.badges[a + m]) n++; }));
     return n;
   }
-  function leaf(x, y, rot, size, fill, i, stroke) {
-    return '<g transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') rotate(' + rot.toFixed(0) + ')"><path class="leaf" style="animation-delay:' + ((i % 12) * .04) + 's" d="M0 0 Q' + (size * .5) + ' ' + (-size * .55) + ' ' + size + ' 0 Q' + (size * .5) + ' ' + (size * .55) + ' 0 0 Z" fill="' + fill + '"' + (stroke ? ' stroke="' + stroke + '" stroke-width=".6"' : "") + '/></g>';
-  }
-  function flower(x, y, op, i) {
-    let p = '<g class="flower" opacity="' + op + '" style="animation-delay:' + (i * .06) + 's" transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ')">';
-    for (let k = 0; k < 5; k++) { const a = k * 72 * Math.PI / 180; p += '<circle cx="' + (Math.cos(a) * 3).toFixed(1) + '" cy="' + (Math.sin(a) * 3).toFixed(1) + '" r="2.6" fill="#f9a8d4"/>'; }
-    p += '<circle r="1.8" fill="#fde68a"/></g>';
-    return p;
-  }
-  function hex(c) { const n = parseInt(c.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
-  function toHex(a) { return "#" + a.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join(""); }
-  function mix(a, b, t) { const A = hex(a), B = hex(b); return toHex(A.map((v, i) => v + (B[i] - v) * t)); }
-  function shade(c, amt) { return toHex(hex(c).map(v => v + amt * 2)); }
-
   function animateTree(a) {
     const svg = $(".tree-svg"); if (!svg) return;
     svg.classList.add("grow-pulse");
@@ -488,10 +581,121 @@
       const pool = Array.from(leaves).slice(-Math.min(leaves.length, 8));
       const el = pick(pool);
       el.classList.add("new-leaf");
-      if (a && a.area) el.setAttribute("fill", AREAS[a.area].color);
+      const p = el.querySelector("path") || el;
+      if (a && a.area) p.setAttribute("fill", AREAS[a.area].color);
     }
     const wrap = $(".tree-wrap"); if (wrap) { wrap.classList.remove("flash"); void wrap.offsetWidth; wrap.classList.add("flash"); }
   }
+
+  // ---------- line icons ----------
+  const svgI = (d, extra) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + (extra || "") + '</svg>';
+  const IC = {
+    flame: svgI('<path d="M12 3c.6 3.2 3.8 4.6 3.8 8.6A3.8 3.8 0 0 1 12 15.4a3.8 3.8 0 0 1-3.8-3.8c0-1.6.8-2.7 1.6-3.6.2 1.2.8 1.9 1.5 2.2C11 7.8 11.2 5.4 12 3Z"/><path d="M7.2 12.8A6.5 6.5 0 0 0 12 21a6.5 6.5 0 0 0 4.8-8.2"/>'),
+    bell: svgI('<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15l1.5-2Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>'),
+    arrowUp: svgI('<path d="M7 17 17 7"/><path d="M9 7h8v8"/>'),
+    cal: svgI('<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
+    restart: svgI('<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4.2h4.2"/>'),
+    chev: svgI('<path d="m9 6 6 6-6 6"/>'),
+    chevL: svgI('<path d="m15 6-6 6 6 6"/>'),
+    shield: svgI('<path d="M12 3 5 6v5.5c0 4.3 2.9 7.6 7 9.5 4.1-1.9 7-5.2 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>'),
+    sun: svgI('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5"/>'),
+    chat: svgI('<path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-7Z"/>'),
+    pray: svgI('<path d="M12 3v9"/><path d="M8.5 6.5c0 4 .8 6.5 3.5 8.5 2.7-2 3.5-4.5 3.5-8.5"/><path d="M6 21c1.5-2.5 3.5-3.5 6-3.5s4.5 1 6 3.5"/>'),
+    target: svgI('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>'),
+    bolt: svgI('<path d="M13 3 5 13.5h6L10.5 21 19 10h-6l0-7Z"/>'),
+    chatq: svgI('<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5.1A8 8 0 1 1 21 12Z"/>'),
+    save: svgI('<path d="M12 4v11m0 0-4-4m4 4 4-4"/><path d="M5 19h14"/>'),
+    phone: svgI('<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>'),
+    trash: svgI('<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>'),
+    leaf: svgI('<path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14Z"/><path d="M5 19c3-4 6-7 10-9"/>'),
+    heart: svgI('<path d="M12 20s-7.5-4.4-7.5-10A4 4 0 0 1 12 7.5 4 4 0 0 1 19.5 10c0 5.6-7.5 10-7.5 10Z"/>')
+  };
+  // replace emoji area icons with line icons
+  AREAS.purity.icon = IC.shield; AREAS.mood.icon = IC.sun; AREAS.social.icon = IC.chat; AREAS.prayer.icon = IC.pray;
+
+  // ---------- clean-streak timer ----------
+  let heroTab = "cur";
+  function cleanStartMs() {
+    if (S.clean.startAt) return S.clean.startAt;
+    return parseD(S.clean.start).getTime(); // older saves: count from the start of that day
+  }
+  function durParts(ms) {
+    const mins = Math.floor(ms / 60000);
+    const days = Math.floor(mins / 1440), hrs = Math.floor(mins / 60) % 24, m = mins % 60;
+    if (days > 0) return [[days, days === 1 ? "day" : "days"], [hrs, hrs === 1 ? "hour" : "hours"]];
+    if (hrs > 0) return [[hrs, hrs === 1 ? "hour" : "hours"], [m, m === 1 ? "minute" : "minutes"]];
+    return [[m, m === 1 ? "minute" : "minutes"]];
+  }
+  const CLEAN_MS = [
+    [1, "Day One"], [2, "Two Days"], [3, "First Sprout"], [5, "Taking Root"], [7, "One Week"],
+    [14, "Two Weeks"], [30, "One Month"], [60, "Two Months"], [90, "Three Months"], [180, "Half a Year"], [365, "One Year"]
+  ];
+  function streakHeroHTML() {
+    const cd = cleanDays();
+    if (heroTab === "best") {
+      const b = bestClean();
+      return '<div class="big-streak serif">' + b + ' <i>' + (b === 1 ? "day" : "days") + '</i></div>' +
+        '<div class="streak-sub">Your longest clean streak</div>' +
+        '<div class="streak-sub dim">' + (b > cd ? (b - cd) + " more day" + (b - cd === 1 ? "" : "s") + " to beat it" : b > 0 ? "You're at your personal best right now" : "Your best is still ahead of you") + '</div>';
+    }
+    const parts = durParts(Date.now() - cleanStartMs());
+    return '<div class="big-streak serif nowrap">' + parts.map(p => p[0] + ' <i>' + p[1] + '</i>').join('<span class="comma">, </span>') + '</div>' +
+      '<div class="streak-sub">Clean streak · ' + cd + ' full day' + (cd === 1 ? "" : "s") + '</div>' +
+      '<div class="streak-sub dim">Started ' + esc(parseD(S.clean.start).toLocaleDateString("en-US", { month: "long", day: "numeric" })) + '</div>';
+  }
+  function milestoneHTML(cd) {
+    // window of milestones around the current streak
+    let ni = CLEAN_MS.findIndex(m => m[0] > cd);
+    if (ni < 0) ni = CLEAN_MS.length;
+    const start = Math.max(0, Math.min(ni - 2, CLEAN_MS.length - 5));
+    const win = CLEAN_MS.slice(start, start + 5);
+    const next = CLEAN_MS[ni];
+    let pct = 0;
+    const idxs = win.map((m, i) => i);
+    // position along the line
+    const pos = v => {
+      if (v <= win[0][0]) return v >= win[0][0] ? 0 : 0;
+      for (let i = 1; i < win.length; i++) if (v <= win[i][0]) return ((i - 1) + (v - win[i - 1][0]) / (win[i][0] - win[i - 1][0])) / (win.length - 1) * 100;
+      return 100;
+    };
+    pct = cd < win[0][0] ? 0 : pos(cd);
+    let h = '<div class="card milestones"><div class="ms-line"><div class="ms-track"><i style="width:' + pct.toFixed(1) + '%"></i></div><div class="ms-dots">' +
+      win.map(m => '<div class="ms-dot' + (cd >= m[0] ? " got" : "") + (next && m[0] === next[0] ? " next" : "") + '"><span class="dot"></span><b class="serif">' + m[0] + '</b><small>' + m[1] + '</small></div>').join("") +
+      '</div></div><div class="ms-foot">' + (next ? '<b>' + (next[0] - cd) + ' more day' + (next[0] - cd === 1 ? "" : "s") + '</b> to ' + next[1] : 'Every milestone reached. Amazing.') + '</div></div>';
+    return h;
+  }
+  function refreshStreakHero() { const el = $("#streakHero"); if (el && heroTab === "cur") el.innerHTML = streakHeroHTML(); }
+
+  // ---------- calendar ----------
+  let calMonth = null;
+  function calendarHTML() {
+    const base = calMonth || new Date();
+    const y = base.getFullYear(), mo = base.getMonth();
+    const first = new Date(y, mo, 1), startDow = first.getDay();
+    const nDays = new Date(y, mo + 1, 0).getDate();
+    const tk = today();
+    let cells = '';
+    for (let i = 0; i < startDow; i++) cells += '<span class="cd empty"></span>';
+    for (let dd = 1; dd <= nDays; dd++) {
+      const k = y + "-" + pad(mo + 1) + "-" + pad(dd);
+      const n = completionsOn(k);
+      const cls = ['cd'];
+      if (n) cls.push("act");
+      if (S.days[k] && S.days[k].bonus) cls.push("perfect");
+      if (k === tk) cls.push("today");
+      if (k > tk) cls.push("future");
+      if ((S.clean.log || []).some(e => e.day === k)) cls.push("reset");
+      cells += '<span class="' + cls.join(" ") + '">' + dd + '</span>';
+    }
+    const log = (S.clean.log || []).slice().reverse().slice(0, 5);
+    return '<div class="cal-head"><button class="iconbtn" data-cal="-1" aria-label="Previous month">' + IC.chevL + '</button><h2 class="serif">' + first.toLocaleDateString("en-US", { month: "long", year: "numeric" }) + '</h2><button class="iconbtn" data-cal="1" aria-label="Next month">' + IC.chev + '</button></div>' +
+      '<div class="cal-grid dow">' + ["S", "M", "T", "W", "T", "F", "S"].map(x => '<span>' + x + '</span>').join("") + '</div>' +
+      '<div class="cal-grid">' + cells + '</div>' +
+      '<div class="cal-legend"><span><i class="act"></i>Active day</span><span><i class="perfect"></i>Perfect day</span><span><i class="reset"></i>Fresh start</span></div>' +
+      (log.length ? '<div class="cal-log"><div class="lbl">Fresh starts</div>' + log.map(e => '<div class="cal-log-row"><span>' + esc(parseD(e.day).toLocaleDateString("en-US", { month: "short", day: "numeric" })) + '</span><span>' + e.days + ' day' + (e.days === 1 ? "" : "s") + ' before</span></div>').join("") + '</div>' : "") +
+      '<div class="actions"><button class="btn primary" data-close>Done</button></div>';
+  }
+  function openCalendar() { calMonth = new Date(); showModal(calendarHTML()); }
 
   // ---------- render: HOME ----------
   const CHECK = '<span class="check"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>';
@@ -518,27 +722,56 @@
     const nextStage = STAGES.find(s => s.min > li.lvl);
 
     let h = '';
-    h += '<div class="top"><div class="brand"><div class="logo">🌱</div>Rise</div><div class="streak-pill" title="Daily streak">🔥 ' + dailyStreak() + ' <small>day streak</small></div></div>';
+    const now = new Date();
+    const dateStr = now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+    h += '<div class="top"><div><div class="brand">Rise</div><div class="date-line">' + esc(dateStr) + '</div></div>' +
+      '<div class="top-right"><div class="streak-pill" title="Daily streak">' + IC.flame + '<b>' + dailyStreak() + '</b></div>' +
+      '<button class="bell" data-act="reminder" aria-label="Today\'s reminder">' + IC.bell + '</button></div></div>';
     h += '<div class="hello">' + esc(greeting()) + '</div>';
 
-    // TREE centerpiece
-    h += '<div class="tree-card"><div class="tree-wrap" id="treeWrap">' + treeSVG(false) + '</div>' +
-      '<div class="tree-meta"><div><div class="tree-stage">' + esc(st.name) + '</div><div class="tree-desc">' + esc(dull ? "Your tree missed you. It's still growing. Check off one thing to perk it up." : st.desc) + '</div></div>' +
-      '<div class="tree-lvl"><b>Lv ' + li.lvl + '</b><span>' + esc(li.title) + '</span></div></div>' +
+    // TREE hero
+    h += '<div class="hero"><div class="tree-wrap" id="treeWrap">' + treeSVG(false) + '</div>' +
+      '<div class="hero-stage"><span class="stage-chip">' + esc(st.name) + ' · Lv ' + li.lvl + '</span></div></div>';
+
+    // segmented toggle: current streak / personal best
+    h += '<div class="seg" role="tablist"><button role="tab" data-act="segCur" class="' + (heroTab === "cur" ? "on" : "") + '">Current streak</button>' +
+      '<button role="tab" data-act="segBest" class="' + (heroTab === "best" ? "on" : "") + '">Personal best</button></div>';
+
+    h += '<div class="streak-hero" id="streakHero">' + streakHeroHTML() + '</div>';
+
+    // urge button -> SOS
+    h += '<div class="urge-row"><button class="urge-btn" data-act="sos"><span>I\'m having an urge</span></button><button class="urge-arrow" data-act="sos" aria-label="Open SOS help">' + IC.arrowUp + '</button></div>';
+    h += '<button class="outline-pill" data-act="calendar">' + IC.cal + 'View calendar</button>';
+
+    // milestone timeline (clean days)
+    h += milestoneHTML(cd);
+
+    // 2x2 stats
+    const got = BADGES.filter(b => S.badges[b.id]).length;
+    h += '<div class="statgrid">' +
+      '<div class="sg"><b>' + S.xp + '</b><span>Total XP</span></div>' +
+      '<div class="sg"><b>' + dailyStreak() + '</b><span>Day streak</span></div>' +
+      '<div class="sg"><b>' + got + '<small>/' + BADGES.length + '</small></b><span>Badges</span></div>' +
+      '<div class="sg"><b>' + totalCompletions() + '</b><span>Goals done</span></div></div>';
+
+    // relapse
+    h += '<button class="relapse-btn" data-act="resetClean"><span class="rb-ico">' + IC.restart + '</span><span><b>I Relapsed</b><small>Log it. Your progress stays.</small></span></button>';
+
+    // level progress
+    h += '<div class="card level-card"><div class="lc-row"><div><div class="lc-title serif">Level ' + li.lvl + ' · ' + esc(li.title) + '</div>' +
+      '<div class="muted">' + esc(dull ? "Your tree missed you. It's still growing. Check off one thing to perk it up." : st.desc) + '</div></div>' +
+      '<div class="lc-xp serif">' + S.xp + '<small> XP</small></div></div>' +
       '<div class="bar"><i style="width:' + li.pct + '%"></i></div>' +
-      '<div class="tree-xp"><span>' + S.xp + ' XP</span><span>' + (li.next ? (li.next - S.xp) + " XP to level " + (li.lvl + 1) : "Max level") + (nextStage ? " · next stage: " + nextStage.name : "") + '</span></div>' +
-      '<div class="legend">' + AREA_KEYS.map(a => '<span><i style="background:' + AREAS[a].color + '"></i>' + AREAS[a].name + ' <b>' + totals[a] + '</b></span>').join("") + '</div>' +
-      '</div>';
+      '<div class="tree-xp"><span>' + (li.next ? (li.next - S.xp) + " XP to level " + (li.lvl + 1) : "Max level") + '</span><span>' + (nextStage ? "Next stage: " + nextStage.name : "Fully grown") + '</span></div>' +
+      '<div class="legend">' + AREA_KEYS.map(a => '<span><i style="background:' + AREAS[a].color + '"></i>' + AREAS[a].name + ' <b>' + totals[a] + '</b></span>').join("") + '</div></div>';
 
-    h += '<button class="sos-btn" data-act="sos">🆘 I\'m struggling</button>';
-
-    h += '<div class="daily"><div class="lbl">Today\'s reminder</div><p>' + esc(dailyMsg) + '</p></div>';
+    h += '<div class="daily"><div class="lbl">Today\'s reminder</div><p class="serif">' + esc(dailyMsg) + '</p></div>';
 
     h += '<div class="section-title"><h2>Today\'s goals</h2><span>' + doneCount + '/' + gs.length + ' done</span></div>';
 
     // Purity
-    h += '<div class="area" style="--c:' + AREAS.purity.color + '"><div class="area-head"><div class="area-ico">🛡️</div><div class="area-name">Purity</div><div class="area-streak">best <b>' + bestClean() + '</b></div></div>' +
-      '<div class="clean"><div class="num">' + cd + '</div><div class="meta"><div style="font-weight:800">day' + (cd === 1 ? "" : "s") + ' clean</div><div class="lbl">' + (cd === 0 ? "Today is day one. That's a strong start." : cd < 3 ? "You're building momentum." : cd < 7 ? "Keep stacking days." : "You're doing something really hard. Respect.") + '</div></div>' +
+    h += '<div class="area" style="--c:' + AREAS.purity.color + '"><div class="area-head"><div class="area-ico">' + AREAS.purity.icon + '</div><div class="area-name">Purity</div><div class="area-streak">best <b>' + bestClean() + '</b></div></div>' +
+      '<div class="clean"><div class="num serif">' + cd + '</div><div class="meta"><div class="clean-lbl">day' + (cd === 1 ? "" : "s") + ' clean</div><div class="lbl">' + (cd === 0 ? "Today is day one. That's a strong start." : cd < 3 ? "You're building momentum." : cd < 7 ? "Keep stacking days." : "You're doing something really hard. Respect.") + '</div></div>' +
       '<button class="btn sm" data-act="resetClean">Reset</button></div>' +
       S.goals.purity.map(g => goalRow("purity", g)).join("") + '</div>';
 
@@ -614,11 +847,14 @@
   let msgTab = "daily";
   const MSG_TABS = { daily: "Daily", urge: "Urges", low: "Feeling low", anxious: "Anxious", prayer: "Prayers" };
   function renderSettings() {
-    let h = '<h1>Settings</h1>';
-    h += '<div class="card set-group"><div class="toggle"><span>Vibration feedback</span><button class="switch' + (S.settings.haptics ? " on" : "") + '" data-act="haptics" aria-label="Toggle vibration"></button></div>' +
-      '<div class="edit-row"><input class="txt" id="nameInput" placeholder="Your name (optional)" maxlength="20" value="' + esc(S.settings.name || "") + '"></div></div>';
+    const li = levelInfo();
+    let h = '<h1>You</h1>';
+    h += '<div class="you-head"><div class="you-ava serif">' + esc((S.settings.name || "R").trim().charAt(0).toUpperCase() || "R") + '</div>' +
+      '<div><div class="you-name serif">' + esc(S.settings.name || "Your journey") + '</div><div class="muted">Level ' + li.lvl + ' · ' + esc(li.title) + ' · ' + S.xp + ' XP</div></div></div>';
+    h += '<div class="list-card"><div class="lrow"><span class="l-ico">' + IC.heart + '</span><span class="l-txt"><b>Vibration feedback</b><small>Gentle taps when you check things off</small></span><button class="switch' + (S.settings.haptics ? " on" : "") + '" data-act="haptics" aria-label="Toggle vibration"></button></div>' +
+      '<div class="lrow name-row"><span class="l-ico">' + IC.leaf + '</span><input class="txt" id="nameInput" placeholder="Your name (optional)" maxlength="20" value="' + esc(S.settings.name || "") + '"></div></div>';
 
-    h += '<details class="card set-group" open><summary>Edit goals</summary>';
+    h += '<div class="list-card set-list"><details class="set-group"><summary><span class="l-ico">' + IC.target + '</span><span class="l-txt"><b>Edit goals</b><small>Change, add, or remove your daily goals</small></span></summary><div class="set-body">';
     AREA_KEYS.forEach(a => {
       h += '<div class="section-title"><h2 style="color:' + AREAS[a].color + '">' + AREAS[a].icon + ' ' + AREAS[a].name + '</h2></div>';
       S.goals[a].forEach((g, i) => {
@@ -626,28 +862,28 @@
       });
       h += '<div class="add-row"><input class="txt" data-gnew="' + a + '" placeholder="Add a goal" maxlength="80"><button class="btn" data-gadd="' + a + '">Add</button></div>';
     });
-    h += '</details>';
+    h += '</div></details>';
 
-    h += '<details class="card set-group"><summary>Edit courage challenges</summary>';
+    h += '<details class="set-group"><summary><span class="l-ico">' + IC.bolt + '</span><span class="l-txt"><b>Edit courage challenges</b><small>Your social courage prompts</small></span></summary><div class="set-body">';
     S.challenges.forEach((c, i) => {
       h += '<div class="edit-row"><input data-cedit="' + i + '" value="' + esc(c.text) + '" maxlength="90"><select data-clvl="' + i + '">' + ["easy", "medium", "hard"].map(l => '<option' + (c.level === l ? " selected" : "") + '>' + l + '</option>').join("") + '</select><button class="iconbtn del" data-cdel="' + i + '">✕</button></div>';
     });
-    h += '<div class="add-row"><input class="txt" id="cnew" placeholder="Add a challenge" maxlength="90"><select id="cnewlvl"><option>easy</option><option>medium</option><option>hard</option></select><button class="btn" data-act="cadd">Add</button></div></details>';
+    h += '<div class="add-row"><input class="txt" id="cnew" placeholder="Add a challenge" maxlength="90"><select id="cnewlvl"><option>easy</option><option>medium</option><option>hard</option></select><button class="btn" data-act="cadd">Add</button></div></div></details>';
 
-    h += '<details class="card set-group"><summary>Edit messages</summary><div class="tabs" style="margin-top:10px">' +
+    h += '<details class="set-group"><summary><span class="l-ico">' + IC.chatq + '</span><span class="l-txt"><b>Edit messages</b><small>Reminders, SOS messages, and prayers</small></span></summary><div class="set-body" style="margin-top:10px"><div class="tabs" style="margin-top:10px">' +
       Object.keys(MSG_TABS).map(k => '<button class="tab' + (msgTab === k ? " on" : "") + '" data-mtab="' + k + '">' + MSG_TABS[k] + '</button>').join("") + '</div>';
     (S.messages[msgTab] || []).forEach((m, i) => {
       h += '<div class="edit-row msg-edit"><textarea data-medit="' + msgTab + ':' + i + '" maxlength="240">' + esc(m) + '</textarea><button class="iconbtn del" data-mdel="' + msgTab + ':' + i + '">✕</button></div>';
     });
     h += '<div class="add-row"><textarea class="txt" id="mnew" placeholder="Add a message" maxlength="240"></textarea><button class="btn" data-act="madd">Add</button></div>';
-    h += '<div class="row"><button class="btn sm" data-act="mreset">Restore default messages</button></div></details>';
+    h += '<div class="row"><button class="btn sm" data-act="mreset">Restore default messages</button></div></div></details>';
 
-    h += '<details class="card set-group"><summary>Backup</summary><p class="muted">Your data lives only on this phone. Save a backup file so you never lose your tree.</p>' +
-      '<div class="row"><button class="btn" data-act="export">⬇ Export backup</button><button class="btn" data-act="import">⬆ Import backup</button></div><input type="file" id="importFile" accept="application/json,.json" hidden></details>';
+    h += '<details class="set-group"><summary><span class="l-ico">' + IC.save + '</span><span class="l-txt"><b>Backup</b><small>Export or import your data</small></span></summary><div class="set-body"><p class="muted">Your data lives only on this phone. Save a backup file so you never lose your tree.</p>' +
+      '<div class="row"><button class="btn" data-act="export">⬇ Export backup</button><button class="btn" data-act="import">⬆ Import backup</button></div><input type="file" id="importFile" accept="application/json,.json" hidden></div></details>';
 
-    h += '<div class="card set-group"><h3 style="margin:0 0 6px">Add to Home Screen</h3><p class="muted"><b>iPhone:</b> open in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open in Chrome, tap ⋮, then "Add to Home screen" or "Install app".</p></div>';
+    h += '<details class="set-group"><summary><span class="l-ico">' + IC.phone + '</span><span class="l-txt"><b>Add to Home Screen</b><small>Install Rise like an app</small></span></summary><div class="set-body"><p class="muted"><b>iPhone:</b> open in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open in Chrome, tap ⋮, then "Add to Home screen" or "Install app".</p></div></details>';
 
-    h += '<div class="card set-group"><h3 style="margin:0 0 6px;color:#fda4af">Reset all data</h3><p class="muted">Deletes all progress, goals, and settings on this phone.</p><button class="btn danger" data-act="resetAll">Reset everything</button></div>';
+    h += '<details class="set-group danger"><summary><span class="l-ico">' + IC.trash + '</span><span class="l-txt"><b>Reset all data</b><small>Start completely fresh</small></span></summary><div class="set-body"><p class="muted">Deletes all progress, goals, and settings on this phone.</p><button class="btn danger" data-act="resetAll">Reset everything</button></div></details></div>';
     h += '<div class="about">Rise · free forever · works offline<br>If it ever feels like too much, call or text 988 (US) anytime.</div>';
     $("#view-settings").innerHTML = h;
   }
@@ -676,7 +912,11 @@
   const modal = $("#modal");
   function showModal(html) { modal.innerHTML = '<div class="sheet">' + html + '</div>'; modal.classList.add("on"); }
   function closeModal() { modal.classList.remove("on"); modal.innerHTML = ""; }
-  modal.addEventListener("click", e => { if (e.target === modal || e.target.closest("[data-close]")) closeModal(); });
+  modal.addEventListener("click", e => {
+    if (e.target === modal || e.target.closest("[data-close]")) { closeModal(); return; }
+    const c = e.target.closest("[data-cal]");
+    if (c) { const b = calMonth || new Date(); calMonth = new Date(b.getFullYear(), b.getMonth() + (+c.dataset.cal), 1); modal.querySelector(".sheet").innerHTML = calendarHTML(); }
+  });
 
   // ---------- SOS ----------
   const sosEl = $("#sosOverlay");
@@ -694,7 +934,7 @@
     let h = '<div class="sos"><div class="sos-top"><div class="brand" style="font-size:18px"><div class="logo" style="width:30px;height:30px;font-size:16px">🌱</div>' + (sos.type ? SOS_TYPES[sos.type].title : "I'm struggling") + '</div><button class="x" data-sos="close" aria-label="Close">✕</button></div>';
     if (!sos.type) {
       h += '<h2>What\'s going on?</h2><p class="muted">Pick one. We\'ll take it one step at a time.</p><div class="sos-pick">' +
-        Object.keys(SOS_TYPES).map(k => '<button class="pick" data-sos="pick" data-type="' + k + '"><span class="pi">' + SOS_TYPES[k].icon + '</span><span>' + SOS_TYPES[k].title.replace("I'm ", "") + '<small>' + SOS_TYPES[k].sub + '</small></span></button>').join("") +
+        Object.keys(SOS_TYPES).map(k => '<button class="pick" data-sos="pick" data-type="' + k + '"><span class="pi">' + SOS_TYPES[k].icon + '</span><span>' + SOS_TYPES[k].title + '<small>' + SOS_TYPES[k].sub + '</small></span></button>').join("") +
         '</div><p class="muted" style="margin-top:auto;text-align:center;padding-top:20px">If it ever feels like too much, call or text 988 (US) anytime.</p>';
     } else {
       const msg = sos.queue[sos.pos % sos.queue.length];
@@ -786,6 +1026,13 @@
 
   function handleAct(a, el, e) {
     if (a === "sos") return openSOS();
+    if (a === "segCur" || a === "segBest") { heroTab = a === "segCur" ? "cur" : "best"; haptic(5); renderHome(); return; }
+    if (a === "calendar") return openCalendar();
+    if (a === "reminder") {
+      const dm = S.messages.daily; const m = dm.length ? dm[dayOfYear() % dm.length] : "You've got this.";
+      showModal('<div class="m-ico">' + IC.bell + '</div><div class="lbl">Today\'s reminder</div><p class="serif m-quote">' + esc(m) + '</p><div class="actions"><button class="btn primary" data-close>Thanks</button></div>');
+      return;
+    }
     if (a === "resetClean") {
       showModal('<div style="font-size:42px">🌱</div><h2>Reset your clean streak?</h2><p class="muted">Only if you want to. No judgment either way. Your XP, level, and tree stay exactly as they are.</p><div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-confirm-reset>Reset kindly</button></div>');
       return;
@@ -840,7 +1087,7 @@
 
   // day rollover while app stays open
   let lastDay = today();
-  setInterval(() => { if (today() !== lastDay) { lastDay = today(); renderAll(); } }, 30000);
+  setInterval(() => { if (today() !== lastDay) { lastDay = today(); renderAll(); } else refreshStreakHero(); }, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); renderAll(); } });
 
   // first badges check (no fanfare on load)

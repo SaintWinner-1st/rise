@@ -1,5 +1,5 @@
-const CACHE = "rise-v1";
-const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./messages.js", "./manifest.webmanifest",
+const CACHE = "rise-v2";
+const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./messages.js", "./manifest.webmanifest", "./fonts/plus-jakarta-sans.woff2", "./fonts/cormorant-garamond.woff2", "./fonts/cormorant-garamond-italic.woff2",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png", "./icons/apple-touch-icon.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
